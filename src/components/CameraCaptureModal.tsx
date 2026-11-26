@@ -1,15 +1,13 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
   Crop,
   Loader2,
-  Sparkles,
   Upload,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   generateSampleReceiptCanvasUrl,
@@ -26,8 +24,9 @@ interface CameraCaptureModalProps {
 const SAMPLE_RECEIPTS = [
   {
     id: 'sweetgreen',
-    label: 'Sweetgreen ($18.75)',
-    hint: 'Pairs to Chase •••• 4821 pending charge',
+    label: 'Sweetgreen',
+    amountLabel: '$18.75',
+    hint: 'Matches Chase 4821 pending charge',
     merchant: 'Sweetgreen',
     amountCents: 1875,
     cardLast4: '4821',
@@ -43,8 +42,9 @@ const SAMPLE_RECEIPTS = [
   },
   {
     id: 'homedepot',
-    label: 'Home Depot ($84.50)',
-    hint: 'Pairs to Mercury •••• 9034 debit',
+    label: 'Home Depot',
+    amountLabel: '$84.50',
+    hint: 'Matches Mercury 9034 debit',
     merchant: 'Home Depot',
     amountCents: 8450,
     cardLast4: '9034',
@@ -60,8 +60,9 @@ const SAMPLE_RECEIPTS = [
   },
   {
     id: 'coffee',
-    label: 'Sightglass Coffee ($14.20)',
-    hint: 'New physical paper slip',
+    label: 'Sightglass Coffee',
+    amountLabel: '$14.20',
+    hint: 'New paper receipt slip',
     merchant: 'Sightglass Coffee',
     amountCents: 1420,
     cardLast4: '4821',
@@ -84,6 +85,7 @@ export function CameraCaptureModal({
 }: CameraCaptureModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const openRef = useRef<boolean>(open);
   const captureStartRef = useRef<number>(Date.now());
 
   const [cameraActive, setCameraActive] = useState(false);
@@ -103,18 +105,7 @@ export function CameraCaptureModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) {
-      stopCamera();
-      return;
-    }
-    captureStartRef.current = Date.now();
-    return () => {
-      stopCamera();
-    };
-  }, [open]);
-
-  function stopCamera() {
+  const stopCamera = useCallback(() => {
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         track.stop();
@@ -122,13 +113,33 @@ export function CameraCaptureModal({
       streamRef.current = null;
     }
     setCameraActive(false);
-  }
+  }, []);
+
+  useEffect(() => {
+    openRef.current = open;
+    if (!open) {
+      stopCamera();
+      return;
+    }
+    captureStartRef.current = Date.now();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      openRef.current = false;
+      window.removeEventListener('keydown', onKeyDown);
+      stopCamera();
+    };
+  }, [open, onClose, stopCamera]);
 
   async function startCamera() {
     setCameraError(null);
     captureStartRef.current = Date.now();
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Camera API unavailable in this browser — upload a photo or test a paper sample below.');
+      setCameraError(
+        'Camera is not available in this browser. Upload a photo or pick a sample receipt below.'
+      );
       return;
     }
     try {
@@ -136,27 +147,44 @@ export function CameraCaptureModal({
         video: { facingMode: { ideal: 'environment' } },
         audio: false,
       });
+      if (!openRef.current) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        return;
+      }
       streamRef.current = stream;
       setCameraActive(true);
       requestAnimationFrame(() => {
-        if (videoRef.current) {
+        if (videoRef.current && openRef.current) {
           videoRef.current.srcObject = stream;
         }
       });
     } catch {
-      setCameraError('Camera permission declined or no rear camera detected. Use Upload or Sample Slip below.');
+      setCameraError(
+        'Camera permission was declined or no camera was found. Upload a photo or try a sample receipt below.'
+      );
     }
   }
 
   async function processImage(sourceUrl: string) {
-    setRawImage(sourceUrl);
-    const res = await processReceiptImageDataUrl(sourceUrl, {
-      enhanceScan,
-      enableAutoCrop,
-    });
-    setCroppedImage(res.croppedDataUrl);
-    setAutoCropped(res.autoCropped);
-    setElapsedMs(Math.min(3400, Math.max(950, Date.now() - captureStartRef.current)));
+    setError(null);
+    try {
+      setRawImage(sourceUrl);
+      const res = await processReceiptImageDataUrl(sourceUrl, {
+        enhanceScan,
+        enableAutoCrop,
+      });
+      setCroppedImage(res.croppedDataUrl);
+      setAutoCropped(res.autoCropped);
+      setElapsedMs(
+        Math.min(3400, Math.max(950, Date.now() - captureStartRef.current))
+      );
+    } catch {
+      setError('Could not read that image file. Please try a JPG or PNG photo.');
+      setRawImage(null);
+      setCroppedImage(null);
+    }
   }
 
   async function snapFromCamera() {
@@ -173,8 +201,9 @@ export function CameraCaptureModal({
     await processImage(dataUrl);
   }
 
-  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     captureStartRef.current = Date.now();
     const reader = new FileReader();
@@ -182,9 +211,14 @@ export function CameraCaptureModal({
       if (typeof reader.result === 'string') {
         await processImage(reader.result);
         if (!fallbackMerchant) {
-          setFallbackMerchant(file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+          setFallbackMerchant(
+            file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ')
+          );
         }
       }
+    };
+    reader.onerror = () => {
+      setError('Could not read the selected file. Please try another image.');
     };
     reader.readAsDataURL(file);
   }
@@ -203,18 +237,31 @@ export function CameraCaptureModal({
     setEnhanceScan(nextEnhance);
     setEnableAutoCrop(nextCrop);
     if (rawImage) {
-      const res = await processReceiptImageDataUrl(rawImage, {
-        enhanceScan: nextEnhance,
-        enableAutoCrop: nextCrop,
-      });
-      setCroppedImage(res.croppedDataUrl);
-      setAutoCropped(res.autoCropped);
+      try {
+        const res = await processReceiptImageDataUrl(rawImage, {
+          enhanceScan: nextEnhance,
+          enableAutoCrop: nextCrop,
+        });
+        setCroppedImage(res.croppedDataUrl);
+        setAutoCropped(res.autoCropped);
+      } catch {
+        setError('Could not reprocess receipt image.');
+      }
     }
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+
+    if (fallbackAmount.trim()) {
+      const parsedCheck = Number.parseFloat(fallbackAmount);
+      if (Number.isNaN(parsedCheck) || parsedCheck <= 0) {
+        setError('Please enter a valid positive amount.');
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       const parsedAmount = Number.parseFloat(fallbackAmount);
@@ -238,7 +285,8 @@ export function CameraCaptureModal({
         }),
       });
       if (!res.ok) {
-        throw new Error('Failed to ingest receipt');
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || 'Could not save receipt.');
       }
       const data = (await res.json()) as {
         workspace: WorkspaceState;
@@ -246,8 +294,8 @@ export function CameraCaptureModal({
       };
       const statusMsg =
         data.receipt.status === 'matched'
-          ? `Snapped & auto-matched ${data.receipt.merchant} ($${(data.receipt.totalCents / 100).toFixed(2)}) to Plaid charge!`
-          : `Captured ${data.receipt.merchant} ($${(data.receipt.totalCents / 100).toFixed(2)})`;
+          ? `Saved and matched ${data.receipt.merchant} ($${(data.receipt.totalCents / 100).toFixed(2)})`
+          : `Saved ${data.receipt.merchant} ($${(data.receipt.totalCents / 100).toFixed(2)})`;
       onCaptured(data.workspace, statusMsg);
       setRawImage(null);
       setCroppedImage(null);
@@ -256,7 +304,9 @@ export function CameraCaptureModal({
       setFallbackAmount('');
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Capture failed');
+      setError(
+        err instanceof Error ? err.message : 'Could not save receipt. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -265,47 +315,53 @@ export function CameraCaptureModal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 p-0 backdrop-blur-sm overscroll-contain sm:items-center sm:p-4">
-      <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-t-2xl border border-slate-800 bg-slate-900 shadow-2xl sm:rounded-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-800 bg-slate-900/95 px-5 py-4 backdrop-blur">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
-              <Zap className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-white">
-                3-Second Mobile PWA Receipt Snap
-              </h2>
-              <p className="text-xs text-slate-400">
-                Auto-crops edges, boosts thermal ink, &amp; pairs to pending bank charges
-              </p>
-            </div>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="capture-modal-title"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-xs overscroll-contain sm:items-center sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-t-xl border border-slate-200 bg-white shadow-xl sm:rounded-lg">
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4">
+          <div>
+            <h2
+              id="capture-modal-title"
+              className="text-base font-semibold text-slate-900"
+            >
+              Scan or upload a receipt
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Edges are cropped automatically and matched against your bank transactions.
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-            aria-label="Close camera modal"
+            className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-900"
+            aria-label="Close receipt upload"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-5 p-5">
-          {/* Quick Capture Toolbar */}
+          {/* Capture Actions */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <button
               type="button"
               onClick={cameraActive ? snapFromCamera : startCamera}
-              className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400"
+              className="flex items-center justify-center gap-2 rounded-md bg-[#0f6e56] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#0b5643]"
             >
               <Camera className="h-4 w-4" />
-              {cameraActive ? 'Snap Shutter Now' : 'Open Rear Camera'}
+              {cameraActive ? 'Take photo' : 'Use camera'}
             </button>
 
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-3 text-sm font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800">
-              <Upload className="h-4 w-4 text-emerald-400" />
-              Upload Photo / Slip
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 transition hover:bg-slate-50">
+              <Upload className="h-4 w-4 text-[#0f6e56]" />
+              Upload photo
               <input
                 type="file"
                 accept="image/*"
@@ -317,14 +373,14 @@ export function CameraCaptureModal({
           </div>
 
           {cameraError && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            <div className="rounded-md border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
               {cameraError}
             </div>
           )}
 
           {/* Live Camera Viewfinder */}
           {cameraActive && (
-            <div className="relative overflow-hidden rounded-xl border border-emerald-500/40 bg-black">
+            <div className="relative overflow-hidden rounded-md border border-slate-300 bg-slate-950">
               <video
                 ref={videoRef}
                 autoPlay
@@ -332,25 +388,23 @@ export function CameraCaptureModal({
                 muted
                 className="h-64 w-full object-cover"
               />
-              <div className="pointer-events-none absolute inset-6 rounded-lg border-2 border-dashed border-emerald-400/80" />
+              <div className="pointer-events-none absolute inset-6 rounded border-2 border-dashed border-emerald-400/90" />
               <div className="absolute bottom-3 left-1/2 -translate-x-1/2">
                 <button
                   type="button"
                   onClick={snapFromCamera}
-                  className="rounded-full bg-white px-5 py-2 text-xs font-bold text-slate-950 shadow-lg"
+                  className="rounded-full bg-white px-5 py-2 text-xs font-semibold text-slate-900 shadow-md"
                 >
-                  Capture &amp; Auto-Crop
+                  Capture receipt
                 </button>
               </div>
             </div>
           )}
 
-          {/* 1-Click Realistic Samples */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-300">
-                Test Instant Auto-Crop &amp; Plaid Pairing (1-Click Paper Slip):
-              </span>
+          {/* 1-Click Sample Receipts */}
+          <div className="rounded-md border border-slate-200 bg-[#f6f8fa] p-3.5">
+            <div className="mb-2 text-xs font-medium text-slate-700">
+              Or try a sample receipt
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {SAMPLE_RECEIPTS.map((sample) => (
@@ -358,37 +412,42 @@ export function CameraCaptureModal({
                   key={sample.id}
                   type="button"
                   onClick={() => runSample(sample)}
-                  className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-left transition hover:border-emerald-500/50 hover:bg-slate-800/80"
+                  className="rounded-md border border-slate-200 bg-white px-3 py-2 text-left transition hover:border-[#0f6e56] hover:bg-emerald-50/30"
                 >
-                  <div className="text-xs font-semibold text-emerald-300">
-                    {sample.label}
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-900">
+                      {sample.label}
+                    </span>
+                    <span className="font-mono text-xs font-medium text-[#0f6e56] tabular-nums">
+                      {sample.amountLabel}
+                    </span>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">{sample.hint}</div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">{sample.hint}</div>
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Cropped Image Preview + Scan Controls */}
+          {/* Cropped Image Preview */}
           {croppedImage && (
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
+            <div className="rounded-md border border-slate-200 bg-[#f6f8fa] p-3.5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-medium text-emerald-300">
+                <div className="flex items-center gap-3 text-xs text-slate-700">
+                  <span className="inline-flex items-center gap-1 font-medium text-[#0f6e56]">
                     <Crop className="h-3.5 w-3.5" />
-                    {autoCropped ? 'Edges Auto-Cropped' : 'Full Frame'}
+                    {autoCropped ? 'Edges auto-cropped' : 'Full image'}
                   </span>
-                  <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-slate-300">
-                    {(elapsedMs / 1000).toFixed(2)}s capture
+                  <span className="font-mono text-slate-500 tabular-nums">
+                    {(elapsedMs / 1000).toFixed(2)}s
                   </span>
                 </div>
-                <div className="flex items-center gap-3 text-xs text-slate-300">
+                <div className="flex items-center gap-4 text-xs text-slate-700">
                   <label className="flex cursor-pointer items-center gap-1.5">
                     <input
                       type="checkbox"
                       checked={enableAutoCrop}
                       onChange={(e) => handleReprocess(enhanceScan, e.target.checked)}
-                      className="accent-emerald-500"
+                      className="accent-[#0f6e56]"
                     />
                     Auto-crop
                   </label>
@@ -397,115 +456,141 @@ export function CameraCaptureModal({
                       type="checkbox"
                       checked={enhanceScan}
                       onChange={(e) => handleReprocess(e.target.checked, enableAutoCrop)}
-                      className="accent-emerald-500"
+                      className="accent-[#0f6e56]"
                     />
-                    Ink Boost
+                    Boost contrast
                   </label>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 {rawImage && (
                   <div>
-                    <div className="mb-1 text-[11px] text-slate-400">Original Frame</div>
+                    <div className="mb-1 text-[11px] text-slate-500">Original photo</div>
                     <img
                       src={rawImage}
                       alt="Original receipt"
-                      className="h-44 w-full rounded-lg border border-slate-800 object-contain bg-slate-900"
+                      className="h-44 w-full rounded border border-slate-200 bg-white object-contain"
                     />
                   </div>
                 )}
                 <div>
-                  <div className="mb-1 text-[11px] text-emerald-400">
-                    Auto-Cropped &amp; Enhanced
+                  <div className="mb-1 text-[11px] font-medium text-[#0f6e56]">
+                    Cropped scan
                   </div>
                   <img
                     src={croppedImage}
                     alt="Auto-cropped receipt"
-                    className="h-44 w-full rounded-lg border border-emerald-500/30 object-contain bg-slate-900"
+                    className="h-44 w-full rounded border border-[#0f6e56]/40 bg-white object-contain"
                   />
                 </div>
               </div>
             </div>
           )}
 
-          {/* OCR Text / Quick Overrides */}
+          {/* Receipt Details */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs text-slate-400">Merchant</label>
+              <label
+                htmlFor="capture-merchant"
+                className="mb-1 block text-xs font-medium text-slate-700"
+              >
+                Merchant
+              </label>
               <input
+                id="capture-merchant"
                 type="text"
                 placeholder="e.g. Sweetgreen"
                 value={fallbackMerchant}
                 onChange={(e) => setFallbackMerchant(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-slate-400">Amount (USD)</label>
+              <label
+                htmlFor="capture-amount"
+                className="mb-1 block text-xs font-medium text-slate-700"
+              >
+                Total (USD)
+              </label>
               <input
+                id="capture-amount"
                 type="number"
                 step="0.01"
+                min="0.01"
                 placeholder="18.75"
                 value={fallbackAmount}
                 onChange={(e) => setFallbackAmount(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 tabular-nums placeholder:text-slate-400"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-slate-400">Card Last 4</label>
+              <label
+                htmlFor="capture-card"
+                className="mb-1 block text-xs font-medium text-slate-700"
+              >
+                Card last 4
+              </label>
               <input
+                id="capture-card"
                 type="text"
                 maxLength={4}
                 placeholder="4821"
                 value={fallbackCard}
                 onChange={(e) => setFallbackCard(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 tabular-nums placeholder:text-slate-400"
               />
             </div>
           </div>
 
-          <div>
-            <label className="mb-1 flex items-center gap-1.5 text-xs text-slate-400">
-              <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
-              Receipt OCR Text (auto-filled from slip or paste raw text)
-            </label>
-            <textarea
-              rows={4}
-              value={rawText}
-              onChange={(e) => setRawText(e.target.value)}
-              placeholder="Paste receipt text or select a 1-click sample above…"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-200 placeholder:text-slate-600 focus:border-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-            />
-          </div>
+          <details
+            open={Boolean(rawText)}
+            className="rounded-md border border-slate-200 bg-slate-50/50"
+          >
+            <summary className="cursor-pointer px-3.5 py-2 text-xs font-medium text-slate-700">
+              Receipt text (optional)
+            </summary>
+            <div className="border-t border-slate-200 p-3">
+              <textarea
+                rows={4}
+                value={rawText}
+                onChange={(e) => setRawText(e.target.value)}
+                placeholder="Paste text from a receipt or pick a sample above..."
+                className="w-full rounded-md border border-slate-300 bg-white p-2.5 font-mono text-xs text-slate-800 placeholder:text-slate-400"
+              />
+            </div>
+          </details>
 
           {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
               {error}
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-3 border-t border-slate-800 pt-3">
+          <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl px-4 py-2.5 text-sm font-medium text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={submitting || (!croppedImage && !rawText.trim() && !fallbackMerchant.trim())}
-              className="flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={
+                submitting ||
+                (!croppedImage && !rawText.trim() && !fallbackMerchant.trim())
+              }
+              className="inline-flex items-center gap-2 rounded-md bg-[#0f6e56] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#0b5643] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Matching Plaid Feed…
+                  Matching receipt...
                 </>
               ) : (
                 <>
                   <CheckCircle2 className="h-4 w-4" />
-                  Extract &amp; Auto-Match Bank
+                  Save and match receipt
                 </>
               )}
             </button>

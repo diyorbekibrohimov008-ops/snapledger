@@ -25,19 +25,61 @@ function hasBlobToken(): boolean {
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
 }
 
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+function sanitizeId(value: string, fallback = 'ws_demo'): string {
+  return value.replace(/[^a-zA-Z0-9_-]/g, '') || fallback;
+}
+
+export function normalizeWorkspaceState(state: WorkspaceState): WorkspaceState {
+  const receipts = Array.isArray(state.receipts) ? state.receipts : [];
+  const docsProcessed =
+    typeof state.billing?.documentsProcessedThisMonth === 'number' &&
+    Number.isFinite(state.billing.documentsProcessedThisMonth) &&
+    state.billing.documentsProcessedThisMonth >= 0
+      ? state.billing.documentsProcessedThisMonth
+      : receipts.length;
+
+  return {
+    ...state,
+    receipts,
+    billing: {
+      plan: 'free',
+      billingCycle: 'free_forever',
+      monthlyPriceUsd: 0,
+      documentCap: null,
+      documentsProcessedThisMonth: docsProcessed,
+      cancelAnytime: true,
+    },
+  };
+}
+
 function workspaceBlobPath(workspaceId: string): string {
-  const safe = workspaceId.replace(/[^a-zA-Z0-9_-]/g, '');
-  return `workspaces/${safe || 'ws_demo'}.json`;
+  const safe = sanitizeId(workspaceId, 'ws_demo');
+  return `workspaces/${safe}.json`;
 }
 
 function imageBlobPath(workspaceId: string, receiptId: string): string {
-  const safeWs = workspaceId.replace(/[^a-zA-Z0-9_-]/g, '');
-  const safeRcpt = receiptId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeWs = sanitizeId(workspaceId, 'ws_demo');
+  const safeRcpt = sanitizeId(receiptId, 'rcpt');
   return `receipts/${safeWs}/${safeRcpt}.img`;
 }
 
+function imageMemoryKey(workspaceId: string, receiptId: string): string {
+  return `${sanitizeId(workspaceId, 'ws_demo')}:${sanitizeId(receiptId, 'rcpt')}`;
+}
+
 export async function loadWorkspace(workspaceId: string): Promise<WorkspaceState> {
-  const safeId = workspaceId.replace(/[^a-zA-Z0-9_-]/g, '') || 'ws_demo';
+  const safeId = sanitizeId(workspaceId, 'ws_demo');
 
   if (hasBlobToken()) {
     try {
@@ -47,7 +89,7 @@ export async function loadWorkspace(workspaceId: string): Promise<WorkspaceState
       });
       if (result && result.statusCode === 200 && result.stream) {
         const text = await new Response(result.stream).text();
-        const parsed = JSON.parse(text) as WorkspaceState;
+        const parsed = normalizeWorkspaceState(JSON.parse(text) as WorkspaceState);
         getMemWorkspaces().set(safeId, parsed);
         return parsed;
       }
@@ -57,7 +99,11 @@ export async function loadWorkspace(workspaceId: string): Promise<WorkspaceState
   }
 
   const mem = getMemWorkspaces().get(safeId);
-  if (mem) return mem;
+  if (mem) {
+    const normalized = normalizeWorkspaceState(mem);
+    getMemWorkspaces().set(safeId, normalized);
+    return normalized;
+  }
 
   const initial = createInitialWorkspace(safeId);
   await saveWorkspace(initial);
@@ -65,15 +111,17 @@ export async function loadWorkspace(workspaceId: string): Promise<WorkspaceState
 }
 
 export async function saveWorkspace(state: WorkspaceState): Promise<WorkspaceState> {
-  const next: WorkspaceState = {
+  const safeId = sanitizeId(state.workspaceId, 'ws_demo');
+  const next: WorkspaceState = normalizeWorkspaceState({
     ...state,
+    workspaceId: safeId,
     updatedAt: new Date().toISOString(),
-  };
-  getMemWorkspaces().set(next.workspaceId, next);
+  });
+  getMemWorkspaces().set(safeId, next);
 
   if (hasBlobToken()) {
     try {
-      await put(workspaceBlobPath(next.workspaceId), JSON.stringify(next), {
+      await put(workspaceBlobPath(safeId), JSON.stringify(next), {
         access: 'private',
         allowOverwrite: true,
         addRandomSuffix: false,
@@ -89,7 +137,7 @@ export async function saveWorkspace(state: WorkspaceState): Promise<WorkspaceSta
 }
 
 export async function resetWorkspace(workspaceId: string): Promise<WorkspaceState> {
-  const safeId = workspaceId.replace(/[^a-zA-Z0-9_-]/g, '') || 'ws_demo';
+  const safeId = sanitizeId(workspaceId, 'ws_demo');
   const fresh = createInitialWorkspace(safeId);
   return saveWorkspace(fresh);
 }
@@ -99,17 +147,26 @@ export async function saveReceiptImage(
   receiptId: string,
   dataUrl: string
 ): Promise<string | undefined> {
-  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (dataUrl.length > MAX_IMAGE_BYTES * 1.45) return undefined;
+  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
   if (!match) return undefined;
 
-  const contentType = match[1];
+  const rawMime = match[1].toLowerCase();
+  if (!ALLOWED_IMAGE_MIME_TYPES.has(rawMime)) return undefined;
+
+  const contentType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
   const buffer = Buffer.from(match[2], 'base64');
-  const key = `${workspaceId}:${receiptId}`;
+  if (buffer.byteLength === 0 || buffer.byteLength > MAX_IMAGE_BYTES) {
+    return undefined;
+  }
+
+  const safeReceiptId = sanitizeId(receiptId, 'rcpt');
+  const key = imageMemoryKey(workspaceId, safeReceiptId);
   getMemImages().set(key, { buffer, contentType });
 
   if (hasBlobToken()) {
     try {
-      await put(imageBlobPath(workspaceId, receiptId), buffer, {
+      await put(imageBlobPath(workspaceId, safeReceiptId), buffer, {
         access: 'private',
         allowOverwrite: true,
         addRandomSuffix: false,
@@ -120,16 +177,17 @@ export async function saveReceiptImage(
     }
   }
 
-  return `/api/receipts/${encodeURIComponent(receiptId)}/image`;
+  return `/api/receipts/${encodeURIComponent(safeReceiptId)}/image`;
 }
 
 export async function loadReceiptImage(
   workspaceId: string,
   receiptId: string
 ): Promise<{ stream: ReadableStream<Uint8Array> | Buffer; contentType: string } | null> {
+  const safeReceiptId = sanitizeId(receiptId, 'rcpt');
   if (hasBlobToken()) {
     try {
-      const res = await get(imageBlobPath(workspaceId, receiptId), {
+      const res = await get(imageBlobPath(workspaceId, safeReceiptId), {
         access: 'private',
       });
       if (res && res.statusCode === 200 && res.stream) {
@@ -143,7 +201,7 @@ export async function loadReceiptImage(
     }
   }
 
-  const mem = getMemImages().get(`${workspaceId}:${receiptId}`);
+  const mem = getMemImages().get(imageMemoryKey(workspaceId, safeReceiptId));
   if (!mem) return null;
   return { stream: mem.buffer, contentType: mem.contentType };
 }

@@ -3,7 +3,7 @@
 **Goal:** Build and deploy **SnapLedger**, a full-stack receipt & invoice bookkeeping web app and installable mobile PWA built to win freelancers and SMBs switching from WellyBox and SparkReceipt.
 
 **Architecture:**
-- **Frontend & PWA:** Next.js App Router + React + Tailwind CSS with installable PWA support (`manifest.webmanifest`, `sw.js`), mobile bottom-bar quick camera capture, client-side Canvas edge detection / auto-crop + scan enhancement, two-way Plaid bank reconciliation board, Gmail/Outlook inbox scraping simulator + live email/EML parser, QuickBooks/Xero export generator, and transparent flat month-to-month unlimited pricing (\$15–\$19/mo, zero document caps).
+- **Frontend & PWA:** Next.js App Router + React + Tailwind CSS with installable PWA support (`manifest.webmanifest`, `sw.js`), mobile bottom-bar quick camera capture, client-side Canvas edge detection / auto-crop + scan enhancement, two-way Plaid bank reconciliation board, Gmail/Outlook inbox scraping simulator + live email/EML parser, QuickBooks/Xero export generator, and 100% free unlimited access ($0/mo forever, zero document caps).
 - **Backend & Storage:** Next.js Route Handlers running on Node.js 24 (Fluid Compute on Vercel). Pure TypeScript domain modules (`src/lib/`) power OCR/invoice extraction, two-way bank-charge matching (`src/lib/matching.ts`), inbox parsing (`src/lib/inbox.ts`), and QuickBooks/Xero exports (`src/lib/export.ts`). Persistence uses Vercel Blob (`@vercel/blob`) scoped by workspace session cookie (`sl_ws`) with an automatic in-memory fallback for local dev/testing. Pluggable provider hooks activate real Vision AI (`OPENAI_API_KEY` / `AI_GATEWAY_API_KEY`) and Plaid (`PLAID_CLIENT_ID` / `PLAID_SECRET`) when env vars are supplied, while shipping a realistic live-interactive Plaid Sandbox + inbox feed out-of-the-box.
 
 **Tech Stack:** Next.js, React, TypeScript, Tailwind CSS, `@vercel/blob`, `lucide-react`, Node.js 24 native test runner (`node --test`).
@@ -26,6 +26,6 @@
     - `/api/reconcile` (POST confirm/manual match or unmatch, run auto-reconcile)
     - `/api/inbox/sync` (POST sync Gmail/Outlook or parse pasted email invoice)
     - `/api/export` (GET QuickBooks CSV / Xero CSV / JSON audit pack download)
-    - `/api/billing` (POST switch flat monthly plan \$15 Solo / \$19 Team, cancel-anytime toggle)
+    - `/api/billing` (POST free-forever workspace state & accounting sync toggles)
 11. `src/components/*` & `src/app/page.tsx` — Responsive dashboard + mobile PWA capture modal + auto-crop canvas engine + reconciliation board + switcher pricing drawer.
 12. `tests/*.test.ts` — Comprehensive TDD suite using `node --test` covering matching, OCR parsing, inbox parsing, exports, and workspace store transitions.

@@ -1,13 +1,9 @@
-# SnapLedger 🧾⚡
+# SnapLedger
 
-> **Unlimited Receipt & Invoice Bookkeeping with 3-Second Mobile Camera Auto-Crop and Two-Way Plaid Bank Matching.**
-
-> [!WARNING]
-> **Project Status — Work in Progress (Not Fully Ready)**
-> This project is currently under active development and is **not fully ready for production**. Some parts, features, or workflow steps will fail or behave unexpectedly. We are actively working on fixing all remaining issues.
+> **100% Free Receipt & Invoice Bookkeeping — snap a photo of a receipt and match it to your bank transactions automatically, with no monthly fees or document caps.**
 
 [![Live Production](https://img.shields.io/badge/Vercel-Live%20Production-000?style=flat&logo=vercel)](https://snapledger-bookkeeping.vercel.app)
-[![Next.js 16](https://img.shields.io/badge/Next.js-16.3-black?style=flat&logo=next.js)](https://nextjs.org)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16.4-black?style=flat&logo=next.js)](https://nextjs.org)
 [![React 19](https://img.shields.io/badge/React-19-61dafb?style=flat&logo=react)](https://react.dev)
 [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-38bdf8?style=flat&logo=tailwindcss)](https://tailwindcss.com)
 [![TypeScript 5.7](https://img.shields.io/badge/TypeScript-5.7-3178c6?style=flat&logo=typescript)](https://www.typescriptlang.org)
@@ -16,17 +12,17 @@
 
 ---
 
-## 🎯 Overview & Value Proposition
+## Overview & Value Proposition
 
-Existing bookkeeping tools like **WellyBox** and **SparkReceipt** aggressively meter users and push upfront annual lock-ins:
-- **WellyBox** charges minimum **$228/year upfront** while strictly capping Basic users at **50 documents/month**.
-- Physical paper receipt capture relies on clunky WhatsApp bots that misread faded thermal slips and isolate images in disconnected folders without bank context.
+Existing bookkeeping tools like **WellyBox** and **SparkReceipt** meter receipts and push annual lock-ins:
+- **WellyBox** charges minimum **$228/year upfront** while capping Basic users at **50 documents/month**.
+- Physical paper receipt capture often relies on clunky WhatsApp bots that misread faded thermal slips and leave images in disconnected folders without bank context.
 
 **SnapLedger solves this with three pillars:**
 
-1. **No Document Counters & Flat Monthly Pricing:** Month-to-month billing at **$15/mo (Solo)** or **$19/mo (Team)** with **unlimited (`∞`) scans**, zero upfront annual lock-in, and no arbitrary document caps.
-2. **Two-Way Plaid Bank Reconciliation:** Reconciles receipts directly against live bank/card feeds (posted and **pending** transactions). The scoring engine handles pre-tip auth variances, merchant descriptor aliases (e.g., `SQ *BLUE BOTTLE COFEE SF` ➔ `Blue Bottle Coffee`), settlement date windows, and card `last4` tie-breakers.
-3. **3-Second Mobile Camera PWA:** Zero-install Progressive Web App (`manifest.webmanifest`, `sw.js`) with client-side Canvas edge detection, automatic paper cropping, thermal contrast enhancement, and 1-click sample receipts.
+1. **100% Free Forever ($0, Unlimited Everything):** No subscription, no trials, no seat limits, and **unlimited (`∞`) receipt scans**, bank accounts, email syncs, and accounting exports for both solo freelancers and teams.
+2. **Two-Way Bank Reconciliation:** Matches receipts directly against bank and card feeds (posted and **pending** transactions). The scoring engine handles pre-tip authorization variances, merchant descriptor aliases (e.g., `SQ *BLUE BOTTLE COFEE SF` -> `Blue Bottle Coffee`), settlement date windows, and card `last4` tie-breakers.
+3. **Fast Mobile Camera Auto-Crop:** Progressive Web App (`manifest.webmanifest`, `sw.js`) with client-side Canvas edge detection, automatic paper cropping, thermal contrast boost, and 1-click sample receipts.
 
 ---
 
@@ -54,7 +50,7 @@ snapledger/
 ├── src/
 │   ├── app/
 │   │   ├── api/
-│   │   │   ├── billing/        # Plan upgrade/downgrade ($15/$19)
+│   │   │   ├── billing/        # Free-forever state & accounting sync toggles
 │   │   │   ├── export/         # QuickBooks & Xero CSV downloads
 │   │   │   ├── health/         # System & storage health check
 │   │   │   ├── inbox/sync/     # Gmail/Outlook email scraper
@@ -69,7 +65,7 @@ snapledger/
 │   ├── components/
 │   │   ├── CameraCaptureModal.tsx        # Camera viewfinder & auto-crop
 │   │   ├── InboxAndAccountingPanel.tsx   # Inbox scraper & export center
-│   │   ├── PricingAndSwitcherBanner.tsx  # Competitor comparison & plans
+│   │   ├── PricingAndSwitcherBanner.tsx  # Free-forever summary & competitor comparison
 │   │   ├── PwaRegistrar.tsx              # Service worker registration
 │   │   └── ReconciliationBoard.tsx       # Plaid vs Receipt 2-way board
 │   └── lib/

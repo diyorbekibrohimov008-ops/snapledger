@@ -82,23 +82,48 @@ export function classifyExpenseCategory(merchantAndText: string): ExpenseCategor
   return 'Other';
 }
 
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
 export function extractDateFromText(text: string, fallbackDate = '2026-11-11'): string {
   const isoMatch = text.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
   if (isoMatch) {
-    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+    const y = Number.parseInt(isoMatch[1], 10);
+    const m = Number.parseInt(isoMatch[2], 10);
+    const d = Number.parseInt(isoMatch[3], 10);
+    if (isValidCalendarDate(y, m, d)) {
+      return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+    }
   }
 
   const usMatch = text.match(/\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b/);
   if (usMatch) {
-    return `${usMatch[3]}-${usMatch[1].padStart(2, '0')}-${usMatch[2].padStart(2, '0')}`;
+    const y = Number.parseInt(usMatch[3], 10);
+    const m = Number.parseInt(usMatch[1], 10);
+    const d = Number.parseInt(usMatch[2], 10);
+    if (isValidCalendarDate(y, m, d)) {
+      return `${usMatch[3]}-${usMatch[1].padStart(2, '0')}-${usMatch[2].padStart(2, '0')}`;
+    }
   }
 
   const namedMatch = text.match(
     /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2}),?\s+(20\d{2})\b/i
   );
   if (namedMatch) {
-    const month = MONTH_MAP[namedMatch[1].toLowerCase()] ?? '11';
-    return `${namedMatch[3]}-${month}-${namedMatch[2].padStart(2, '0')}`;
+    const monthStr = MONTH_MAP[namedMatch[1].toLowerCase()] ?? '11';
+    const y = Number.parseInt(namedMatch[3], 10);
+    const m = Number.parseInt(monthStr, 10);
+    const d = Number.parseInt(namedMatch[2], 10);
+    if (isValidCalendarDate(y, m, d)) {
+      return `${namedMatch[3]}-${monthStr}-${namedMatch[2].padStart(2, '0')}`;
+    }
   }
 
   return fallbackDate;
@@ -267,21 +292,76 @@ export async function extractReceiptWithOptionalAI(params: {
         const content = data.choices?.[0]?.message?.content;
         if (content) {
           const parsed = JSON.parse(content) as Partial<ParsedReceiptData>;
-          if (parsed.merchant && typeof parsed.totalCents === 'number') {
+          if (
+            typeof parsed.merchant === 'string' &&
+            parsed.merchant.trim().length > 0 &&
+            typeof parsed.totalCents === 'number' &&
+            Number.isFinite(parsed.totalCents) &&
+            parsed.totalCents >= 0
+          ) {
+            const totalCents = Math.round(parsed.totalCents);
+            const safeLineItems: LineItem[] = Array.isArray(parsed.lineItems)
+              ? parsed.lineItems.map((item, idx) => {
+                  const qty =
+                    typeof item?.quantity === 'number' &&
+                    Number.isFinite(item.quantity) &&
+                    item.quantity > 0
+                      ? Math.round(item.quantity)
+                      : 1;
+                  const itemTotal =
+                    typeof item?.totalCents === 'number' &&
+                    Number.isFinite(item.totalCents) &&
+                    item.totalCents >= 0
+                      ? Math.round(item.totalCents)
+                      : 0;
+                  const unitPrice =
+                    typeof item?.unitPriceCents === 'number' &&
+                    Number.isFinite(item.unitPriceCents) &&
+                    item.unitPriceCents >= 0
+                      ? Math.round(item.unitPriceCents)
+                      : Math.round(itemTotal / qty);
+                  return {
+                    id: typeof item?.id === 'string' && item.id ? item.id : `li_${idx + 1}`,
+                    description:
+                      typeof item?.description === 'string' && item.description.trim()
+                        ? item.description.trim()
+                        : `Item ${idx + 1}`,
+                    quantity: qty,
+                    unitPriceCents: unitPrice,
+                    totalCents: itemTotal,
+                  };
+                })
+              : [];
+
             return {
-              merchant: parsed.merchant,
+              merchant: parsed.merchant.trim(),
               normalizedMerchant: normalizeMerchant(parsed.merchant),
-              date: parsed.date || params.fallbackDate || '2026-11-11',
-              subtotalCents: parsed.subtotalCents ?? parsed.totalCents,
-              taxCents: parsed.taxCents ?? 0,
-              tipCents: parsed.tipCents ?? 0,
-              totalCents: parsed.totalCents,
+              date:
+                typeof parsed.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)
+                  ? parsed.date
+                  : params.fallbackDate || '2026-11-11',
+              subtotalCents:
+                typeof parsed.subtotalCents === 'number' && Number.isFinite(parsed.subtotalCents)
+                  ? Math.max(0, Math.round(parsed.subtotalCents))
+                  : totalCents,
+              taxCents:
+                typeof parsed.taxCents === 'number' && Number.isFinite(parsed.taxCents)
+                  ? Math.max(0, Math.round(parsed.taxCents))
+                  : 0,
+              tipCents:
+                typeof parsed.tipCents === 'number' && Number.isFinite(parsed.tipCents)
+                  ? Math.max(0, Math.round(parsed.tipCents))
+                  : 0,
+              totalCents,
               currency: 'USD',
-              cardLast4: parsed.cardLast4,
+              cardLast4:
+                typeof parsed.cardLast4 === 'string'
+                  ? parsed.cardLast4.replace(/\D/g, '').slice(-4) || undefined
+                  : undefined,
               category: classifyExpenseCategory(parsed.merchant),
               ocrConfidence: 98,
-              lineItems: Array.isArray(parsed.lineItems) ? parsed.lineItems : [],
-              rawText: params.rawText || `AI OCR: ${parsed.merchant}`,
+              lineItems: safeLineItems,
+              rawText: params.rawText || `AI OCR: ${parsed.merchant.trim()}`,
             };
           }
         }

@@ -16,7 +16,7 @@ export function detectReceiptBounds(
   width: number,
   height: number
 ): CropBounds {
-  if (width < 20 || height < 20) {
+  if (width < 20 || height < 20 || rgba.length < width * height * 4) {
     return { x: 0, y: 0, width, height, autoCropped: false };
   }
 
@@ -126,7 +126,15 @@ export async function processReceiptImageDataUrl(
   const outCanvas = document.createElement('canvas');
   outCanvas.width = bounds.width;
   outCanvas.height = bounds.height;
-  const outCtx = outCanvas.getContext('2d')!;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) {
+    return {
+      croppedDataUrl: sourceDataUrl,
+      autoCropped: false,
+      bounds: { x: 0, y: 0, width: w, height: h, autoCropped: false },
+      elapsedMs: Math.round(performance.now() - started),
+    };
+  }
   outCtx.drawImage(
     workCanvas,
     bounds.x,
@@ -166,7 +174,8 @@ export function generateSampleReceiptCanvasUrl(lines: string[]): string {
   const canvas = document.createElement('canvas');
   canvas.width = 640;
   canvas.height = 760;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
 
   // Dark wooden desk backdrop around the white thermal slip so auto-crop can prove itself!
   ctx.fillStyle = '#1e293b';

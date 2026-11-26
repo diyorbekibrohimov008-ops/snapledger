@@ -11,28 +11,45 @@ export async function POST(req: Request) {
   const { workspaceId, isNew } = await getOrCreateWorkspaceId();
   const state = await loadWorkspace(workspaceId);
   const body = (await req.json().catch(() => ({}))) as {
-    action?: 'pair' | 'unpair' | 'auto';
-    receiptId?: string;
-    transactionId?: string;
+    action?: unknown;
+    receiptId?: unknown;
+    transactionId?: unknown;
   };
 
   let nextReceipts = state.receipts;
   let nextTransactions = state.transactions;
 
-  if (body.action === 'pair' && body.receiptId && body.transactionId) {
+  if (body.action === 'pair') {
+    if (
+      typeof body.receiptId !== 'string' ||
+      !body.receiptId.trim() ||
+      typeof body.transactionId !== 'string' ||
+      !body.transactionId.trim()
+    ) {
+      return NextResponse.json(
+        { error: 'Both receiptId and transactionId are required to match.' },
+        { status: 400 }
+      );
+    }
     const paired = pairReceiptAndTransaction(
       state.receipts,
       state.transactions,
-      body.receiptId,
-      body.transactionId
+      body.receiptId.trim(),
+      body.transactionId.trim()
     );
     nextReceipts = paired.receipts;
     nextTransactions = paired.transactions;
-  } else if (body.action === 'unpair' && body.receiptId) {
+  } else if (body.action === 'unpair') {
+    if (typeof body.receiptId !== 'string' || !body.receiptId.trim()) {
+      return NextResponse.json(
+        { error: 'receiptId is required to unmatch.' },
+        { status: 400 }
+      );
+    }
     const unpaired = unpairReceiptAndTransaction(
       state.receipts,
       state.transactions,
-      body.receiptId
+      body.receiptId.trim()
     );
     nextReceipts = unpaired.receipts;
     nextTransactions = unpaired.transactions;

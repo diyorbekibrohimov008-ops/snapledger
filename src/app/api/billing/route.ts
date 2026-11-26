@@ -1,42 +1,35 @@
 import { NextResponse } from 'next/server';
 import { loadWorkspace, saveWorkspace } from '@/lib/store';
-import type { PlanTier } from '@/lib/types';
 import { attachWorkspaceCookie, getOrCreateWorkspaceId } from '@/lib/workspace-cookie';
 
 export async function POST(req: Request) {
   const { workspaceId, isNew } = await getOrCreateWorkspaceId();
   const state = await loadWorkspace(workspaceId);
   const body = (await req.json().catch(() => ({}))) as {
-    plan?: PlanTier;
-    toggleAccounting?: 'quickbooks' | 'xero';
-    autoSyncMatched?: boolean;
+    toggleAccounting?: unknown;
+    autoSyncMatched?: unknown;
   };
 
-  let billing = state.billing;
-  if (body.plan === 'solo' || body.plan === 'team') {
-    billing = {
-      ...state.billing,
-      plan: body.plan,
-      monthlyPriceUsd: body.plan === 'solo' ? 15 : 19,
-      billingCycle: 'monthly',
-      documentCap: null,
-      cancelAnytime: true,
-    };
-  }
+  // SnapLedger is 100% free forever with unlimited receipts and team access
+  const billing = {
+    ...state.billing,
+    plan: 'free' as const,
+    billingCycle: 'free_forever' as const,
+    monthlyPriceUsd: 0 as const,
+    documentCap: null,
+    cancelAnytime: true as const,
+  };
 
+  const hasAutoSync = typeof body.autoSyncMatched === 'boolean';
   let accounting = state.accounting;
-  if (body.toggleAccounting) {
+  if (body.toggleAccounting === 'quickbooks' || body.toggleAccounting === 'xero') {
     accounting = state.accounting.map((a) => {
       if (a.provider !== body.toggleAccounting) return a;
-      const connected =
-        body.autoSyncMatched !== undefined ? a.connected : !a.connected;
+      const connected = hasAutoSync ? a.connected : !a.connected;
       return {
         ...a,
         connected,
-        autoSyncMatched:
-          body.autoSyncMatched !== undefined
-            ? body.autoSyncMatched
-            : connected,
+        autoSyncMatched: hasAutoSync ? (body.autoSyncMatched as boolean) : connected,
         companyName:
           a.provider === 'xero' && connected && a.companyName.startsWith('Connect')
             ? 'Acme Design Studio (Xero)'

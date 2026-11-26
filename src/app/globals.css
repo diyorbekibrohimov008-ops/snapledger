@@ -1,17 +1,22 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-dm-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: var(--font-ibm-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-ibm-plex-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
+  --ledger-canvas: #f6f8fa;
+  --ledger-sheet: #ffffff;
+  --ledger-rule: #e2e8f0;
+  --ledger-ink: #0f172a;
+  --ledger-spruce: #0f6e56;
 }
 
 body {
-  background-color: #070b14;
-  color: #f1f5f9;
+  background-color: var(--ledger-canvas);
+  color: var(--ledger-ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
@@ -20,8 +25,9 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid #10b981;
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--ledger-spruce);
   outline-offset: 2px;
 }
 

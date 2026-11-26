@@ -259,9 +259,9 @@ export function createInitialWorkspace(workspaceId = 'ws_demo'): WorkspaceState 
       },
     ],
     billing: {
-      plan: 'solo',
-      billingCycle: 'monthly',
-      monthlyPriceUsd: 15,
+      plan: 'free',
+      billingCycle: 'free_forever',
+      monthlyPriceUsd: 0,
       documentCap: null,
       documentsProcessedThisMonth: 69,
       cancelAnytime: true,

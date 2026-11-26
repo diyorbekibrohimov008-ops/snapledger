@@ -1,4 +1,4 @@
-export type PlanTier = 'solo' | 'team';
+export type PlanTier = 'free';
 
 export type ReceiptSource =
   | 'camera_pwa'
@@ -100,11 +100,11 @@ export interface AccountingIntegration {
 
 export interface BillingState {
   plan: PlanTier;
-  billingCycle: 'monthly';
-  monthlyPriceUsd: 15 | 19;
+  billingCycle: 'free_forever';
+  monthlyPriceUsd: 0;
   documentCap: null;
   documentsProcessedThisMonth: number;
-  cancelAnytime: boolean;
+  cancelAnytime: true;
 }
 
 export interface WorkspaceState {

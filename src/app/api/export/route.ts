@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
 import { formatQuickBooksCsv, formatXeroCsv } from '@/lib/export';
 import { loadWorkspace, saveWorkspace } from '@/lib/store';
-import { getOrCreateWorkspaceId } from '@/lib/workspace-cookie';
+import { attachWorkspaceCookie, getOrCreateWorkspaceId } from '@/lib/workspace-cookie';
 
 export async function GET(req: Request) {
-  const { workspaceId } = await getOrCreateWorkspaceId();
+  const { workspaceId, isNew } = await getOrCreateWorkspaceId();
   const state = await loadWorkspace(workspaceId);
   const url = new URL(req.url);
   const format = url.searchParams.get('format') || 'quickbooks';
@@ -17,23 +17,25 @@ export async function GET(req: Request) {
         a.provider === 'xero' ? { ...a, lastExportAt: new Date().toISOString() } : a
       ),
     });
-    return new NextResponse(csv, {
+    const res = new NextResponse(csv, {
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': 'attachment; filename="snapledger-xero-export.csv"',
       },
     });
+    return attachWorkspaceCookie(res, workspaceId, isNew);
   }
 
   if (format === 'json') {
-    return new NextResponse(JSON.stringify(state, null, 2), {
+    const res = new NextResponse(JSON.stringify(state, null, 2), {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Disposition': 'attachment; filename="snapledger-audit-pack.json"',
       },
     });
+    return attachWorkspaceCookie(res, workspaceId, isNew);
   }
 
   const csv = formatQuickBooksCsv(state);
@@ -45,11 +47,12 @@ export async function GET(req: Request) {
         : a
     ),
   });
-  return new NextResponse(csv, {
+  const res = new NextResponse(csv, {
     status: 200,
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': 'attachment; filename="snapledger-quickbooks-export.csv"',
     },
   });
+  return attachWorkspaceCookie(res, workspaceId, isNew);
 }

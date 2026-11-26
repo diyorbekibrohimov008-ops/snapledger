@@ -1,19 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  AlertCircle,
-  ArrowLeftRight,
   Camera,
-  CheckCircle2,
-  CreditCard,
+  Eye,
   Link2,
-  Mail,
   Plus,
   RefreshCw,
   Trash2,
   Unlink,
-  Eye,
   X,
 } from 'lucide-react';
 import type { BankTransaction, Receipt, WorkspaceState } from '@/lib/types';
@@ -21,48 +16,105 @@ import type { BankTransaction, Receipt, WorkspaceState } from '@/lib/types';
 interface ReconciliationBoardProps {
   workspace: WorkspaceState;
   onUpdateWorkspace: (ws: WorkspaceState, toast?: string) => void;
+  onError: (msg: string) => void;
   onOpenCamera: () => void;
 }
 
 function fmtUsd(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
+  return `$${(cents / 100).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
 }
 
-function sourceBadge(source: Receipt['source']) {
+function sourceLabel(source: Receipt['source']): string {
   switch (source) {
     case 'camera_pwa':
-      return { label: 'PWA Camera', icon: Camera, cls: 'bg-emerald-500/15 text-emerald-300' };
+      return 'Photo scan';
     case 'gmail':
-      return { label: 'Gmail Auto', icon: Mail, cls: 'bg-sky-500/15 text-sky-300' };
+      return 'Gmail';
     case 'outlook':
-      return { label: 'Outlook Auto', icon: Mail, cls: 'bg-amber-500/15 text-amber-300' };
+      return 'Outlook';
+    case 'upload':
+      return 'Uploaded';
     default:
-      return { label: 'Forwarded', icon: Mail, cls: 'bg-cyan-500/15 text-cyan-300' };
+      return 'Email';
   }
+}
+
+function StatusIndicator({
+  tone,
+  label,
+}: {
+  tone: 'matched' | 'look' | 'missing';
+  label: string;
+}) {
+  const styles =
+    tone === 'matched'
+      ? 'text-[#0f6e56]'
+      : tone === 'look'
+        ? 'text-amber-700'
+        : 'text-rose-700';
+  const dot =
+    tone === 'matched'
+      ? 'bg-[#0f6e56]'
+      : tone === 'look'
+        ? 'bg-amber-600'
+        : 'bg-rose-600';
+
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${styles}`}>
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+      <span>{label}</span>
+    </span>
+  );
 }
 
 export function ReconciliationBoard({
   workspace,
   onUpdateWorkspace,
+  onError,
   onOpenCamera,
 }: ReconciliationBoardProps) {
   const [pairingTxId, setPairingTxId] = useState<string | null>(null);
+  const [pairingReceiptId, setPairingReceiptId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [inspectedReceipt, setInspectedReceipt] = useState<Receipt | null>(null);
-  const [filterMode, setFilterMode] = useState<'all' | 'unmatched'>('all');
+  const [filterMode, setFilterMode] = useState<'all' | 'attention'>('all');
+
+  useEffect(() => {
+    if (!inspectedReceipt) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInspectedReceipt(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inspectedReceipt]);
 
   const receiptMap = new Map(workspace.receipts.map((r) => [r.id, r]));
   const txMap = new Map(workspace.transactions.map((t) => [t.id, t]));
 
+  const attentionCount = workspace.transactions.filter(
+    (t) => t.status !== 'reconciled'
+  ).length;
+
+  const visibleReceipts =
+    filterMode === 'attention'
+      ? workspace.receipts.filter((r) => r.status !== 'matched')
+      : workspace.receipts;
+
   const visibleTxs =
-    filterMode === 'unmatched'
+    filterMode === 'attention'
       ? workspace.transactions.filter((t) => t.status !== 'reconciled')
       : workspace.transactions;
 
-  const visibleReceipts =
-    filterMode === 'unmatched'
-      ? workspace.receipts.filter((r) => r.status !== 'matched')
-      : workspace.receipts;
+  const receiptsTotalCents = visibleReceipts.reduce((sum, r) => sum + r.totalCents, 0);
+  const txsTotalCents = visibleTxs.reduce((sum, t) => sum + t.amountCents, 0);
+
+  function clearPairing() {
+    setPairingTxId(null);
+    setPairingReceiptId(null);
+  }
 
   async function runReconcileAction(
     action: 'pair' | 'unpair' | 'auto',
@@ -76,18 +128,26 @@ export function ReconciliationBoard({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, receiptId, transactionId }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as { workspace: WorkspaceState };
-        setPairingTxId(null);
-        onUpdateWorkspace(
-          data.workspace,
-          action === 'pair'
-            ? 'Two-way bank match confirmed'
-            : action === 'unpair'
-              ? 'Unlinked receipt from bank charge'
-              : 'Auto-reconciled receipts against Plaid feed'
-        );
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || 'Could not update match.');
       }
+      const data = (await res.json()) as { workspace: WorkspaceState };
+      clearPairing();
+      onUpdateWorkspace(
+        data.workspace,
+        action === 'pair'
+          ? 'Receipt matched to bank transaction'
+          : action === 'unpair'
+            ? 'Receipt unmatched from bank transaction'
+            : 'Checked all receipts against bank transactions'
+      );
+    } catch (err) {
+      onError(
+        err instanceof Error
+          ? err.message
+          : 'Could not update match. Please try again.'
+      );
     } finally {
       setBusyAction(null);
     }
@@ -101,16 +161,21 @@ export function ReconciliationBoard({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'simulate_swipe' }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          workspace: WorkspaceState;
-          addedTransaction?: BankTransaction;
-        };
-        const msg = data.addedTransaction
-          ? `Pending Plaid charge arrived: ${data.addedTransaction.merchantName} (${fmtUsd(data.addedTransaction.amountCents)})`
-          : 'Synced Plaid accounts';
-        onUpdateWorkspace(data.workspace, msg);
+      if (!res.ok) {
+        throw new Error('Could not add sample charge.');
       }
+      const data = (await res.json()) as {
+        workspace: WorkspaceState;
+        addedTransaction?: BankTransaction;
+      };
+      const msg = data.addedTransaction
+        ? `Added bank charge: ${data.addedTransaction.merchantName} (${fmtUsd(
+            data.addedTransaction.amountCents
+          )})`
+        : 'Bank transactions refreshed';
+      onUpdateWorkspace(data.workspace, msg);
+    } catch {
+      onError('Could not add a sample charge. Please try again.');
     } finally {
       setBusyAction(null);
     }
@@ -122,57 +187,51 @@ export function ReconciliationBoard({
       const res = await fetch(`/api/receipts?id=${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
-      if (res.ok) {
-        const data = (await res.json()) as { workspace: WorkspaceState };
-        if (inspectedReceipt?.id === id) setInspectedReceipt(null);
-        onUpdateWorkspace(data.workspace, 'Receipt removed');
+      if (!res.ok) {
+        throw new Error('Could not remove receipt.');
       }
+      const data = (await res.json()) as { workspace: WorkspaceState };
+      if (inspectedReceipt?.id === id) setInspectedReceipt(null);
+      if (pairingReceiptId === id) setPairingReceiptId(null);
+      onUpdateWorkspace(data.workspace, 'Receipt removed');
+    } catch {
+      onError('Could not remove receipt. Please try again.');
     } finally {
       setBusyAction(null);
     }
   }
 
   return (
-    <div className="space-y-4">
-      {/* Control Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      {/* Ledger Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5">
+        <div
+          className="inline-flex rounded-md border border-slate-200 bg-white p-0.5"
+          role="group"
+          aria-label="Filter ledger rows"
+        >
           <button
             type="button"
             onClick={() => setFilterMode('all')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            className={`rounded px-3 py-1 text-xs font-medium transition ${
               filterMode === 'all'
-                ? 'bg-emerald-500 text-slate-950'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            All Activity ({workspace.transactions.length})
+            All ({workspace.transactions.length})
           </button>
           <button
             type="button"
-            onClick={() => setFilterMode('unmatched')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-              filterMode === 'unmatched'
-                ? 'bg-amber-500 text-slate-950'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+            onClick={() => setFilterMode('attention')}
+            className={`rounded px-3 py-1 text-xs font-medium transition ${
+              filterMode === 'attention'
+                ? 'bg-amber-700 text-white'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Action Needed (
-            {workspace.transactions.filter((t) => t.status !== 'reconciled').length})
+            To match ({attentionCount})
           </button>
-          {pairingTxId && (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs text-sky-200">
-              Select a receipt on the right to pair
-              <button
-                type="button"
-                onClick={() => setPairingTxId(null)}
-                aria-label="Cancel pairing"
-                className="text-sky-300 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </span>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -180,377 +239,423 @@ export function ReconciliationBoard({
             type="button"
             onClick={simulateCardSwipe}
             disabled={busyAction !== null}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
           >
-            <Plus className="h-3.5 w-3.5 text-emerald-400" />
-            Simulate Card Swipe
+            <Plus className="h-3.5 w-3.5 text-[#0f6e56]" />
+            Add sample charge
           </button>
           <button
             type="button"
             onClick={() => runReconcileAction('auto')}
             disabled={busyAction !== null}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-white"
+            className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-slate-800 disabled:opacity-50"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${busyAction === 'auto::' ? 'animate-spin' : ''}`} />
-            Run 2-Way Match
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${busyAction === 'auto::' ? 'animate-spin' : ''}`}
+            />
+            Auto-match
           </button>
         </div>
       </div>
 
-      {/* Connected Plaid Bank Accounts Strip */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {workspace.accounts.map((acc) => (
-          <div
-            key={acc.id}
-            className="flex items-center justify-between rounded-xl border border-slate-800/90 bg-slate-900/50 px-4 py-3"
+      {/* Active Manual Pairing Rail */}
+      {(pairingTxId || pairingReceiptId) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-blue-200 bg-blue-50 px-4 py-2.5 text-xs text-blue-950">
+          <span className="font-medium">
+            {pairingTxId
+              ? 'Select a receipt on the left column to match with the chosen bank transaction.'
+              : 'Select a bank transaction on the right column to match with the chosen receipt.'}
+          </span>
+          <button
+            type="button"
+            onClick={clearPairing}
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-blue-300 bg-white px-2.5 py-1 text-xs font-medium text-blue-900 hover:bg-blue-100"
           >
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-emerald-400">
-                <CreditCard className="h-4 w-4" />
-              </div>
-              <div>
-                <div className="text-xs font-semibold text-white">{acc.name}</div>
-                <div className="text-[11px] text-slate-400">
-                  Plaid Read-Only •••• {acc.mask}
-                </div>
-              </div>
+            <X className="h-3.5 w-3.5" />
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {/* Two-Column Hairline Reconciliation Ledger */}
+      <div className="grid grid-cols-1 divide-y divide-slate-200 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        {/* Left Column: Receipts */}
+        <section aria-label="Receipts ledger">
+          <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/40 px-4 py-2.5">
+            <div className="flex items-baseline gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">Receipts</h2>
+              <span className="text-xs text-slate-500 tabular-nums">
+                {visibleReceipts.length}
+              </span>
             </div>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              Live Feed
-            </span>
+            <div className="font-mono text-xs font-medium text-slate-700 tabular-nums">
+              {fmtUsd(receiptsTotalCents)}
+            </div>
           </div>
+
+          {visibleReceipts.length === 0 ? (
+            <div className="px-6 py-12 text-center">
+              <p className="text-sm font-medium text-slate-800">
+                {filterMode === 'attention'
+                  ? 'All receipts are matched'
+                  : 'No receipts yet'}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                {filterMode === 'attention'
+                  ? 'Switch back to All to view your matched receipts.'
+                  : 'Use Scan or upload a receipt above to add your first one.'}
+              </p>
+              {filterMode === 'all' && (
+                <button
+                  type="button"
+                  onClick={onOpenCamera}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#0f6e56] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#0b5643]"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  Scan or upload a receipt
+                </button>
+              )}
+            </div>
+          ) : (
+            <ul className="divide-y divide-slate-200/80">
+              {visibleReceipts.map((rcpt) => {
+                const matchedTx = rcpt.matchedTransactionId
+                  ? txMap.get(rcpt.matchedTransactionId)
+                  : undefined;
+                const isPickingThisReceipt = pairingReceiptId === rcpt.id;
+
+                return (
+                  <li
+                    key={rcpt.id}
+                    className={`px-4 py-3 transition-colors ${
+                      isPickingThisReceipt
+                        ? 'bg-blue-50/70'
+                        : pairingTxId
+                          ? 'bg-white hover:bg-blue-50/40'
+                          : 'bg-white hover:bg-slate-50/60'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                          <h3 className="truncate text-sm font-semibold text-slate-900">
+                            {rcpt.merchant}
+                          </h3>
+                          {rcpt.status === 'matched' ? (
+                            <StatusIndicator tone="matched" label="Matched" />
+                          ) : (
+                            <StatusIndicator tone="look" label="Needs a look" />
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
+                          <span className="font-mono tabular-nums">{rcpt.date}</span>
+                          <span>{rcpt.category}</span>
+                          <span>{sourceLabel(rcpt.source)}</span>
+                          {rcpt.lineItems.length > 0 && (
+                            <span className="tabular-nums">
+                              {rcpt.lineItems.length}{' '}
+                              {rcpt.lineItems.length === 1 ? 'item' : 'items'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 text-right">
+                        <div className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {fmtUsd(rcpt.totalCents)}
+                        </div>
+                        {rcpt.cardLast4 && (
+                          <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                            Card {rcpt.cardLast4}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="text-xs text-slate-600">
+                        {matchedTx
+                          ? `Matched to ${matchedTx.accountName} (${matchedTx.accountMask})`
+                          : 'Not linked to a bank transaction yet'}
+                      </span>
+
+                      <div className="flex items-center gap-1.5">
+                        {pairingTxId && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() => runReconcileAction('pair', rcpt.id, pairingTxId)}
+                            className="rounded bg-blue-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+                          >
+                            Match here
+                          </button>
+                        )}
+                        {!matchedTx && !pairingTxId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPairingTxId(null);
+                              setPairingReceiptId(isPickingThisReceipt ? null : rcpt.id);
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700"
+                          >
+                            <Link2 className="h-3 w-3" />
+                            {isPickingThisReceipt ? 'Cancel' : 'Match'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setInspectedReceipt(rcpt)}
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          <Eye className="h-3 w-3" />
+                          Details
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() => deleteReceipt(rcpt.id)}
+                          className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                          title="Delete receipt"
+                          aria-label={`Delete ${rcpt.merchant} receipt`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        {/* Right Column: Bank Transactions */}
+        <section aria-label="Bank transactions ledger">
+          <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/40 px-4 py-2.5">
+            <div className="flex items-baseline gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Bank transactions
+              </h2>
+              <span className="text-xs text-slate-500 tabular-nums">
+                {visibleTxs.length}
+              </span>
+            </div>
+            <div className="font-mono text-xs font-medium text-slate-700 tabular-nums">
+              {fmtUsd(txsTotalCents)}
+            </div>
+          </div>
+
+          {visibleTxs.length === 0 ? (
+            <div className="px-6 py-12 text-center">
+              <p className="text-sm font-medium text-slate-800">
+                Every bank transaction has a receipt
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Your ledger is completely reconciled. Switch to All to review everything.
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-slate-200/80">
+              {visibleTxs.map((tx) => {
+                const matched = tx.matchedReceiptId
+                  ? receiptMap.get(tx.matchedReceiptId)
+                  : undefined;
+                const isPickingThisTx = pairingTxId === tx.id;
+
+                return (
+                  <li
+                    key={tx.id}
+                    className={`px-4 py-3 transition-colors ${
+                      isPickingThisTx
+                        ? 'bg-blue-50/70'
+                        : pairingReceiptId
+                          ? 'bg-white hover:bg-blue-50/40'
+                          : tx.status === 'missing_receipt'
+                            ? 'bg-rose-50/25 hover:bg-rose-50/45'
+                            : tx.status === 'needs_review'
+                              ? 'bg-amber-50/25 hover:bg-amber-50/45'
+                              : 'bg-white hover:bg-slate-50/60'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                          <h3 className="truncate text-sm font-semibold text-slate-900">
+                            {tx.merchantName}
+                          </h3>
+                          {tx.status === 'reconciled' && (
+                            <StatusIndicator tone="matched" label="Matched" />
+                          )}
+                          {tx.status === 'needs_review' && (
+                            <StatusIndicator tone="look" label="Needs a look" />
+                          )}
+                          {tx.status === 'missing_receipt' && (
+                            <StatusIndicator tone="missing" label="Missing receipt" />
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
+                          <span className="font-mono tabular-nums">{tx.date}</span>
+                          <span>{tx.accountName}</span>
+                          {tx.pending && (
+                            <span className="text-slate-600">Pending</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 text-right">
+                        <div className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                          {fmtUsd(tx.amountCents)}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                          Card {tx.accountMask}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="text-xs text-slate-600">
+                        {matched ? (
+                          <span>
+                            Paired with{' '}
+                            <strong className="font-medium text-slate-900">
+                              {matched.merchant}
+                            </strong>{' '}
+                            <span className="font-mono tabular-nums">
+                              ({fmtUsd(matched.totalCents)})
+                            </span>
+                            {matched.totalCents !== tx.amountCents && tx.pending
+                              ? ' — includes tip'
+                              : ''}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500">No receipt attached</span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {pairingReceiptId && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              runReconcileAction('pair', pairingReceiptId, tx.id)
+                            }
+                            className="rounded bg-blue-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+                          >
+                            Match here
+                          </button>
+                        )}
+                        {tx.status === 'needs_review' && matched && (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() => runReconcileAction('pair', matched.id, tx.id)}
+                            className="rounded bg-[#0f6e56] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#0b5643] disabled:opacity-50"
+                          >
+                            Confirm match
+                          </button>
+                        )}
+                        {matched ? (
+                          <button
+                            type="button"
+                            disabled={busyAction !== null}
+                            onClick={() => runReconcileAction('unpair', matched.id)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            <Unlink className="h-3 w-3" />
+                            Unmatch
+                          </button>
+                        ) : (
+                          !pairingReceiptId && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPairingReceiptId(null);
+                                  setPairingTxId(isPickingThisTx ? null : tx.id);
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700"
+                              >
+                                <Link2 className="h-3 w-3" />
+                                {isPickingThisTx ? 'Cancel' : 'Match existing'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={onOpenCamera}
+                                className="inline-flex items-center gap-1 rounded border border-[#0f6e56]/25 bg-emerald-50/70 px-2 py-1 text-xs font-medium text-[#0f6e56] hover:bg-emerald-100/80"
+                              >
+                                <Camera className="h-3 w-3" />
+                                Add receipt
+                              </button>
+                            </>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* Quiet Connected Accounts Ledger Footer */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-slate-200 bg-slate-50/60 px-4 py-2.5 text-xs text-slate-600">
+        <span className="font-medium text-slate-800">Connected accounts</span>
+        {workspace.accounts.map((acc) => (
+          <span key={acc.id} className="inline-flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#0f6e56]" />
+            <span>{acc.name}</span>
+            <span className="font-mono text-slate-500 tabular-nums">{acc.mask}</span>
+          </span>
         ))}
       </div>
 
-      {/* Side-by-Side Two-Way Matching Grid */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Left: Plaid Bank Feed */}
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-white">
-                Plaid Bank &amp; Card Feed
-              </h3>
-              <p className="text-xs text-slate-400">
-                Posted &amp; pending charges requiring receipt proof
-              </p>
-            </div>
-            <span className="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300">
-              {visibleTxs.length} charges
-            </span>
-          </div>
-
-          <div className="space-y-2.5">
-            {visibleTxs.map((tx) => {
-              const matched = tx.matchedReceiptId
-                ? receiptMap.get(tx.matchedReceiptId)
-                : undefined;
-              const isSelecting = pairingTxId === tx.id;
-
-              return (
-                <div
-                  key={tx.id}
-                  className={`rounded-xl border p-3.5 transition ${
-                    isSelecting
-                      ? 'border-sky-400 bg-sky-500/10'
-                      : tx.status === 'reconciled'
-                        ? 'border-emerald-500/25 bg-slate-950/60'
-                        : tx.status === 'needs_review'
-                          ? 'border-amber-500/35 bg-amber-500/5'
-                          : 'border-rose-500/30 bg-rose-500/5'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-white">
-                          {tx.merchantName}
-                        </span>
-                        {tx.pending && (
-                          <span className="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
-                            Pending
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 font-mono text-[11px] text-slate-400">
-                        {tx.descriptor}
-                      </div>
-                      <div className="mt-1 text-[11px] text-slate-500">
-                        {tx.date} · {tx.accountName} •••• {tx.accountMask}
-                      </div>
-                    </div>
-
-                    <div className="text-right">
-                      <div className="text-sm font-bold text-white tabular-nums">
-                        {fmtUsd(tx.amountCents)}
-                      </div>
-                      {tx.status === 'reconciled' && (
-                        <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Reconciled ({tx.matchConfidence}%)
-                        </span>
-                      )}
-                      {tx.status === 'needs_review' && (
-                        <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-amber-300">
-                          <AlertCircle className="h-3.5 w-3.5" />
-                          Review Match ({tx.matchConfidence}%)
-                        </span>
-                      )}
-                      {tx.status === 'missing_receipt' && (
-                        <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-rose-300">
-                          <AlertCircle className="h-3.5 w-3.5" />
-                          Missing Receipt
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Match reasons & actions */}
-                  {tx.matchReasons && tx.matchReasons.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {tx.matchReasons.map((reason) => (
-                        <span
-                          key={reason}
-                          className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300"
-                        >
-                          {reason}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
-                    {matched ? (
-                      <div className="flex items-center gap-2 text-xs text-slate-300">
-                        <ArrowLeftRight className="h-3.5 w-3.5 text-emerald-400" />
-                        <span>
-                          Paired with <strong className="text-white">{matched.merchant}</strong> (
-                          {fmtUsd(matched.totalCents)})
-                        </span>
-                      </div>
-                    ) : (
-                      <span className="text-xs text-slate-400">
-                        Snap a slip or pair an existing receipt
-                      </span>
-                    )}
-
-                    <div className="flex items-center gap-1.5">
-                      {tx.status === 'needs_review' && matched && (
-                        <button
-                          type="button"
-                          onClick={() => runReconcileAction('pair', matched.id, tx.id)}
-                          className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-emerald-400"
-                        >
-                          Confirm Pair
-                        </button>
-                      )}
-                      {matched ? (
-                        <button
-                          type="button"
-                          onClick={() => runReconcileAction('unpair', matched.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
-                        >
-                          <Unlink className="h-3 w-3" />
-                          Unlink
-                        </button>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => setPairingTxId(isSelecting ? null : tx.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-sky-400 hover:text-sky-300"
-                          >
-                            <Link2 className="h-3 w-3" />
-                            {isSelecting ? 'Cancel Pair' : 'Pair Receipt'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={onOpenCamera}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
-                          >
-                            <Camera className="h-3 w-3" />
-                            Snap (3s)
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Right: Captured Receipts & Invoices */}
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-white">
-                Captured Receipts &amp; Email Invoices
-              </h3>
-              <p className="text-xs text-slate-400">
-                Line-item OCR extracted · Zero monthly document limits
-              </p>
-            </div>
-            <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-300">
-              {visibleReceipts.length} docs (∞ cap)
-            </span>
-          </div>
-
-          <div className="space-y-2.5">
-            {visibleReceipts.map((rcpt) => {
-              const badge = sourceBadge(rcpt.source);
-              const BadgeIcon = badge.icon;
-              const matchedTx = rcpt.matchedTransactionId
-                ? txMap.get(rcpt.matchedTransactionId)
-                : undefined;
-
-              return (
-                <div
-                  key={rcpt.id}
-                  className={`rounded-xl border p-3.5 transition ${
-                    pairingTxId
-                      ? 'border-sky-500/40 bg-slate-950/90 hover:border-sky-400'
-                      : 'border-slate-800 bg-slate-950/60'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-white">
-                          {rcpt.merchant}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ${badge.cls}`}
-                        >
-                          <BadgeIcon className="h-3 w-3" />
-                          {badge.label}
-                        </span>
-                        {rcpt.autoCropped && (
-                          <span className="rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                            Auto-Cropped
-                            {rcpt.captureTimeMs
-                              ? ` · ${(rcpt.captureTimeMs / 1000).toFixed(1)}s`
-                              : ''}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1 text-[11px] text-slate-400">
-                        {rcpt.date} · {rcpt.category} · OCR {rcpt.ocrConfidence}%
-                        {rcpt.cardLast4 ? ` · Card •••• ${rcpt.cardLast4}` : ''}
-                      </div>
-                    </div>
-
-                    <div className="text-right">
-                      <div className="text-sm font-bold text-white tabular-nums">
-                        {fmtUsd(rcpt.totalCents)}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        {rcpt.lineItems.length} line item
-                        {rcpt.lineItems.length === 1 ? '' : 's'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Line-item preview */}
-                  {rcpt.lineItems.length > 0 && (
-                    <div className="mt-2.5 rounded-lg bg-slate-900/90 px-3 py-2 text-[11px] text-slate-300">
-                      {rcpt.lineItems.slice(0, 2).map((li) => (
-                        <div key={li.id} className="flex justify-between">
-                          <span>
-                            {li.quantity}× {li.description}
-                          </span>
-                          <span className="font-mono text-slate-200">
-                            {fmtUsd(li.totalCents)}
-                          </span>
-                        </div>
-                      ))}
-                      {(rcpt.taxCents > 0 || rcpt.tipCents > 0) && (
-                        <div className="mt-1 flex justify-between border-t border-slate-800 pt-1 text-[10px] text-slate-400">
-                          <span>
-                            Tax {fmtUsd(rcpt.taxCents)} · Tip {fmtUsd(rcpt.tipCents)}
-                          </span>
-                          <span>Total {fmtUsd(rcpt.totalCents)}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
-                    {matchedTx ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Matched to {matchedTx.descriptor}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-amber-300">
-                        Awaiting matching bank charge
-                      </span>
-                    )}
-
-                    <div className="flex items-center gap-1.5">
-                      {pairingTxId && (
-                        <button
-                          type="button"
-                          onClick={() => runReconcileAction('pair', rcpt.id, pairingTxId)}
-                          className="rounded-lg bg-sky-500 px-3 py-1 text-[11px] font-semibold text-slate-950 hover:bg-sky-400"
-                        >
-                          Pair with Selected Charge
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setInspectedReceipt(rcpt)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
-                      >
-                        <Eye className="h-3 w-3" />
-                        Inspect
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteReceipt(rcpt.id)}
-                        className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-400"
-                        title="Delete receipt"
-                        aria-label="Delete receipt"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-
-      {/* Receipt Inspection Drawer */}
+      {/* Receipt Details Sheet */}
       {inspectedReceipt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm overscroll-contain">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl overscroll-contain">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="receipt-details-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs overscroll-contain"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInspectedReceipt(null);
+          }}
+        >
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-lg border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4">
               <div>
-                <h4 className="text-base font-semibold text-white">
+                <h3
+                  id="receipt-details-title"
+                  className="text-base font-semibold text-slate-900"
+                >
                   {inspectedReceipt.merchant}
-                </h4>
-                <p className="text-xs text-slate-400">
-                  {inspectedReceipt.date} · {inspectedReceipt.category}
-                </p>
+                </h3>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-500">
+                  <span className="font-mono tabular-nums">{inspectedReceipt.date}</span>
+                  <span>{inspectedReceipt.category}</span>
+                  {inspectedReceipt.cardLast4 && (
+                    <span className="font-mono tabular-nums">
+                      Card {inspectedReceipt.cardLast4}
+                    </span>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setInspectedReceipt(null)}
-                aria-label="Close inspection drawer"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                aria-label="Close receipt details"
+                className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-900"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mt-4 space-y-3">
+            <div className="space-y-4 p-5">
               {inspectedReceipt.imagePath && (
-                <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-2">
+                <div className="overflow-hidden rounded-md border border-slate-200 bg-[#f6f8fa] p-2">
                   <img
                     src={inspectedReceipt.imagePath}
                     alt={inspectedReceipt.merchant}
@@ -559,9 +664,68 @@ export function ReconciliationBoard({
                 </div>
               )}
 
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-300 whitespace-pre-wrap">
-                {inspectedReceipt.rawText || 'No raw text stored'}
+              <div className="overflow-hidden rounded-md border border-slate-200">
+                <div className="divide-y divide-slate-200/80 bg-white text-xs">
+                  {inspectedReceipt.lineItems.length > 0 ? (
+                    inspectedReceipt.lineItems.map((li) => (
+                      <div
+                        key={li.id}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2 text-slate-700"
+                      >
+                        <span>
+                          {li.quantity}× {li.description}
+                        </span>
+                        <span className="font-mono tabular-nums text-slate-900">
+                          {fmtUsd(li.totalCents)}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="px-3.5 py-2 text-slate-500">
+                      Single-total receipt
+                    </div>
+                  )}
+                </div>
+                <div className="space-y-1.5 border-t border-slate-200 bg-slate-50/70 px-3.5 py-3 text-xs text-slate-600">
+                  <div className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span className="font-mono tabular-nums">
+                      {fmtUsd(inspectedReceipt.subtotalCents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Tax</span>
+                    <span className="font-mono tabular-nums">
+                      {fmtUsd(inspectedReceipt.taxCents)}
+                    </span>
+                  </div>
+                  {inspectedReceipt.tipCents > 0 && (
+                    <div className="flex justify-between">
+                      <span>Tip</span>
+                      <span className="font-mono tabular-nums">
+                        {fmtUsd(inspectedReceipt.tipCents)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-semibold text-slate-900">
+                    <span>Total</span>
+                    <span className="font-mono tabular-nums">
+                      {fmtUsd(inspectedReceipt.totalCents)}
+                    </span>
+                  </div>
+                </div>
               </div>
+
+              {inspectedReceipt.rawText && (
+                <details className="rounded-md border border-slate-200 bg-slate-50/50">
+                  <summary className="cursor-pointer px-3.5 py-2 text-xs font-medium text-slate-700">
+                    Extracted receipt text
+                  </summary>
+                  <div className="border-t border-slate-200 px-3.5 py-3 font-mono text-xs whitespace-pre-wrap text-slate-700">
+                    {inspectedReceipt.rawText}
+                  </div>
+                </details>
+              )}
             </div>
           </div>
         </div>

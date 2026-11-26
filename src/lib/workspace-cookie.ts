@@ -21,9 +21,10 @@ export function attachWorkspaceCookie<T extends Response>(
   isNew: boolean
 ): T {
   if (isNew) {
+    const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
     response.headers.append(
       'Set-Cookie',
-      `${WORKSPACE_COOKIE}=${workspaceId}; Path=/; Max-Age=2592000; SameSite=Lax; HttpOnly`
+      `${WORKSPACE_COOKIE}=${workspaceId}; Path=/; Max-Age=2592000; SameSite=Lax; HttpOnly${secure}`
     );
   }
   return response;

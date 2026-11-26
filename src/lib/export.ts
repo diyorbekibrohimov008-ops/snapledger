@@ -1,7 +1,11 @@
 import type { WorkspaceState } from './types.ts';
 
 function csvCell(value: string | number | undefined): string {
-  const str = value === undefined ? '' : String(value);
+  let str = value === undefined ? '' : String(value);
+  // Neutralize spreadsheet formula injection while keeping valid negative numbers (e.g. -18.75) intact
+  if (/^[=+@\t\r]/.test(str) || (str.startsWith('-') && !/^-\d+(\.\d+)?$/.test(str))) {
+    str = `'${str}`;
+  }
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

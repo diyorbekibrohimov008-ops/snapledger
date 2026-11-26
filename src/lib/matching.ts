@@ -184,8 +184,14 @@ export function reconcileWorkspace(
   transactions: BankTransaction[];
   newMatches: MatchCandidate[];
 } {
-  const receipts = receiptsInput.map((r) => ({ ...r }));
-  const transactions = transactionsInput.map((t) => ({ ...t }));
+  const receipts = receiptsInput.map((r) => ({
+    ...r,
+    matchReasons: r.matchReasons ? [...r.matchReasons] : undefined,
+  }));
+  const transactions = transactionsInput.map((t) => ({
+    ...t,
+    matchReasons: t.matchReasons ? [...t.matchReasons] : undefined,
+  }));
 
   const receiptById = new Map(receipts.map((r) => [r.id, r]));
   const txById = new Map(transactions.map((t) => [t.id, t]));
@@ -195,7 +201,11 @@ export function reconcileWorkspace(
 
   // Preserve valid already-paired records
   for (const r of receipts) {
-    if (r.matchedTransactionId && txById.has(r.matchedTransactionId)) {
+    if (
+      r.matchedTransactionId &&
+      txById.has(r.matchedTransactionId) &&
+      !usedTxs.has(r.matchedTransactionId)
+    ) {
       const tx = txById.get(r.matchedTransactionId)!;
       if (tx.matchedReceiptId === r.id || !tx.matchedReceiptId) {
         tx.matchedReceiptId = r.id;

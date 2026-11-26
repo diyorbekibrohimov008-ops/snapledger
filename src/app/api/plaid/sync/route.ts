@@ -50,10 +50,10 @@ export async function POST(req: Request) {
   const { workspaceId, isNew } = await getOrCreateWorkspaceId();
   const state = await loadWorkspace(workspaceId);
   const body = (await req.json().catch(() => ({}))) as {
-    action?: 'sync' | 'simulate_swipe';
-    merchantName?: string;
-    amountCents?: number;
-    accountMask?: string;
+    action?: unknown;
+    merchantName?: unknown;
+    amountCents?: unknown;
+    accountMask?: unknown;
   };
 
   const nowIso = new Date().toISOString();
@@ -63,14 +63,29 @@ export async function POST(req: Request) {
   if (body.action === 'simulate_swipe') {
     const preset =
       SIMULATED_SWIPES[state.transactions.length % SIMULATED_SWIPES.length];
-    const mask = body.accountMask || preset.accountMask;
+    const mask =
+      typeof body.accountMask === 'string' && body.accountMask.trim()
+        ? body.accountMask.replace(/\D/g, '').slice(-4) || preset.accountMask
+        : preset.accountMask;
     const matchedAccount =
-      state.accounts.find((a) => a.mask === mask) ?? state.accounts[0];
+      state.accounts.find((a) => a.mask === mask) ??
+      state.accounts[0] ?? {
+        id: preset.accountId,
+        mask: preset.accountMask,
+        name: preset.accountName,
+      };
 
-    const merchant = body.merchantName?.trim() || preset.merchantName;
+    const customMerchant =
+      typeof body.merchantName === 'string' && body.merchantName.trim()
+        ? body.merchantName.trim().slice(0, 120)
+        : undefined;
+    const merchant = customMerchant || preset.merchantName;
     const amountCents =
-      typeof body.amountCents === 'number' && body.amountCents > 0
-        ? body.amountCents
+      typeof body.amountCents === 'number' &&
+      Number.isFinite(body.amountCents) &&
+      body.amountCents > 0 &&
+      body.amountCents <= 100_000_000
+        ? Math.round(body.amountCents)
         : preset.amountCents;
 
     addedTransaction = {
@@ -79,8 +94,8 @@ export async function POST(req: Request) {
       accountMask: matchedAccount.mask,
       accountName: matchedAccount.name,
       merchantName: merchant,
-      descriptor: body.merchantName
-        ? `${merchant.toUpperCase()} *POS`
+      descriptor: customMerchant
+        ? `${customMerchant.toUpperCase()} *POS`
         : preset.descriptor,
       date: today,
       amountCents,

@@ -1,12 +1,13 @@
 {
   "name": "snapledger",
   "version": "1.0.0",
+  "description": "Free receipt scanning, auto-crop OCR, and two-way bank transaction matching for freelancers and small teams.",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test --test-isolation=none tests/*.test.ts"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",

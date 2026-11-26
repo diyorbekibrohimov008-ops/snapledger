@@ -1,28 +1,28 @@
 import type { Metadata, Viewport } from 'next';
-import { DM_Mono, Outfit } from 'next/font/google';
+import { IBM_Plex_Mono, IBM_Plex_Sans } from 'next/font/google';
 import './globals.css';
 import { PwaRegistrar } from '@/components/PwaRegistrar';
 
-const outfit = Outfit({
+const ibmPlexSans = IBM_Plex_Sans({
   subsets: ['latin'],
   weight: ['400', '500', '600', '700'],
-  variable: '--font-outfit',
+  variable: '--font-ibm-plex-sans',
 });
 
-const dmMono = DM_Mono({
+const ibmPlexMono = IBM_Plex_Mono({
   subsets: ['latin'],
   weight: ['400', '500'],
-  variable: '--font-dm-mono',
+  variable: '--font-ibm-plex-mono',
 });
 
 export const metadata: Metadata = {
-  title: 'SnapLedger — Unlimited Receipt Capture & Two-Way Plaid Reconciliation',
+  title: 'SnapLedger — Free Receipt Scanning & Bank Matching',
   description:
-    'Flat $15–$19/mo month-to-month bookkeeping for freelancers and SMBs. Unlimited scans, 3-second mobile camera PWA auto-crop, and two-way Plaid bank matching.',
+    'Snap a photo of a receipt and we match it to your bank transactions — 100% free forever with unlimited receipts.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
-    statusBarStyle: 'black-translucent',
+    statusBarStyle: 'default',
     title: 'SnapLedger',
   },
   icons: {
@@ -32,7 +32,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#059669',
+  themeColor: '#0f6e56',
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
@@ -44,8 +44,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`dark ${outfit.variable} ${dmMono.variable}`}>
-      <body className="min-h-screen bg-[#070b14] text-slate-100 antialiased">
+    <html lang="en" className={`${ibmPlexSans.variable} ${ibmPlexMono.variable}`}>
+      <body className="min-h-screen bg-[#f6f8fa] text-slate-900 antialiased">
         <PwaRegistrar />
         {children}
       </body>

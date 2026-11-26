@@ -43,10 +43,12 @@ describe('End-to-end workspace bookkeeping flow', () => {
     assert.equal(matchedTx?.matchedReceiptId, 'rcpt_sg_new');
   });
 
-  it('tracks unlimited documents processed without any cap blocking ingestion', () => {
+  it('tracks unlimited documents processed at $0 forever without any cap blocking ingestion', () => {
     const ws = createInitialWorkspace('ws_unlimited');
+    assert.equal(ws.billing.plan, 'free');
+    assert.equal(ws.billing.monthlyPriceUsd, 0);
     assert.equal(ws.billing.documentCap, null);
-    assert.equal(ws.billing.billingCycle, 'monthly');
+    assert.equal(ws.billing.billingCycle, 'free_forever');
     assert.ok(ws.billing.documentsProcessedThisMonth > 50); // already past WellyBox's 50-doc cap!
 
     const paired = pairReceiptAndTransaction(ws.receipts, ws.transactions, 'rcpt_apple_pending', 'tx_homedepot_missing');

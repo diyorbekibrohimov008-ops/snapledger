@@ -9,18 +9,26 @@ export async function POST(req: Request) {
   const { workspaceId, isNew } = await getOrCreateWorkspaceId();
   const state = await loadWorkspace(workspaceId);
   const body = (await req.json().catch(() => ({}))) as {
-    mode?: 'sync' | 'parse';
-    emailRaw?: string;
-    source?: 'gmail' | 'outlook' | 'forward_email';
+    mode?: unknown;
+    emailRaw?: unknown;
+    source?: unknown;
   };
 
   const addedReceipts: Receipt[] = [];
   let inboxes = state.inboxes;
 
-  if (body.mode === 'parse' && body.emailRaw?.trim()) {
-    addedReceipts.push(
-      parseEmailInvoice(body.emailRaw, body.source ?? 'forward_email')
-    );
+  if (body.mode === 'parse') {
+    if (typeof body.emailRaw !== 'string' || !body.emailRaw.trim()) {
+      return NextResponse.json(
+        { error: 'Please paste an email invoice to extract.' },
+        { status: 400 }
+      );
+    }
+    const safeSource =
+      body.source === 'gmail' || body.source === 'outlook' || body.source === 'forward_email'
+        ? body.source
+        : 'forward_email';
+    addedReceipts.push(parseEmailInvoice(body.emailRaw.slice(0, 30_000), safeSource));
   } else {
     const existingKeys = new Set(
       state.receipts.map((r) => `${r.normalizedMerchant}:${r.totalCents}:${r.date}`)
